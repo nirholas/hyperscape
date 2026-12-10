@@ -36,6 +36,13 @@ import fs from "fs-extra";
 import path from "path";
 import type { ServerConfig } from "./config.js";
 import {
+  setAssetHeaders,
+  setManifestHeaders,
+  setStaticHeaders,
+  setSystemsHeaders,
+  setWebHeaders,
+} from "./static-headers.js";
+import {
   getGlobalRateLimit,
   isRateLimitEnabled,
 } from "../infrastructure/rate-limit/rate-limit-config.js";
@@ -278,9 +285,7 @@ async function registerStaticFiles(
     decorateReply: false,
     list: false,
     index: false,
-    setHeaders: (res, filePath) => {
-      setStaticHeaders(res, filePath);
-    },
+    setHeaders: setStaticHeaders,
   });
   console.log("[HTTP] ✅ Public directory registered");
 
@@ -302,9 +307,7 @@ async function registerStaticFiles(
       root: config.assetsDir,
       prefix: "/assets/world/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        setAssetHeaders(res, filePath);
-      },
+      setHeaders: setAssetHeaders,
     });
     console.log(`[HTTP] ✅ Registered /assets/world/ → ${config.assetsDir}`);
 
@@ -318,9 +321,7 @@ async function registerStaticFiles(
         root: config.assetsDir,
         prefix: "/assets/",
         decorateReply: false,
-        setHeaders: (res, filePath) => {
-          setAssetHeaders(res, filePath);
-        },
+        setHeaders: setAssetHeaders,
       });
       console.log(`[HTTP] ✅ Registered /assets/ → ${config.assetsDir}`);
     }
@@ -336,11 +337,7 @@ async function registerStaticFiles(
     root: config.manifestsDir,
     prefix: "/manifests/",
     decorateReply: false,
-    setHeaders: (res, filePath) => {
-      // Manifests should have short cache to allow updates
-      // But not no-cache (that would cause excessive requests)
-      setManifestHeaders(res, filePath);
-    },
+    setHeaders: setManifestHeaders,
   });
   console.log(`[HTTP] ✅ Registered /manifests/ → ${config.manifestsDir}`);
 
@@ -350,9 +347,7 @@ async function registerStaticFiles(
       root: config.iconsDir,
       prefix: "/icons/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        setAssetHeaders(res, filePath);
-      },
+      setHeaders: setAssetHeaders,
     });
     console.log(`[HTTP] ✅ Registered /icons/ → ${config.iconsDir}`);
   }
@@ -365,14 +360,7 @@ async function registerStaticFiles(
       root: publicDir,
       prefix: "/web/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        // WASM files need special handling
-        if (filePath.endsWith(".wasm")) {
-          res.setHeader("Content-Type", "application/wasm");
-        }
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        res.setHeader("Access-Control-Allow-Origin", "*");
-      },
+      setHeaders: setWebHeaders,
     });
     console.log(`[HTTP] ✅ Registered /web/ → ${publicDir} (for PhysX WASM)`);
   }
@@ -384,9 +372,7 @@ async function registerStaticFiles(
       root: worldAssetsDir,
       prefix: "/world/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        setAssetHeaders(res, filePath);
-      },
+      setHeaders: setAssetHeaders,
     });
     console.log(
       `[HTTP] ✅ Registered /world/ → ${worldAssetsDir} (environment assets)`,
@@ -400,9 +386,7 @@ async function registerStaticFiles(
       root: treesDir,
       prefix: "/trees/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        setAssetHeaders(res, filePath);
-      },
+      setHeaders: setAssetHeaders,
     });
     console.log(
       `[HTTP] ✅ Registered /trees/ → ${treesDir} (vegetation models)`,
@@ -416,9 +400,7 @@ async function registerStaticFiles(
       root: audioDir,
       prefix: "/audio/",
       decorateReply: false,
-      setHeaders: (res, filePath) => {
-        setAssetHeaders(res, filePath);
-      },
+      setHeaders: setAssetHeaders,
     });
     console.log(`[HTTP] ✅ Registered /audio/ → ${audioDir} (music and SFX)`);
   }
@@ -432,114 +414,10 @@ async function registerStaticFiles(
       root: config.systemsPath,
       prefix: "/dist/",
       decorateReply: false,
-      setHeaders: (res) => {
-        res.setHeader("Cache-Control", "public, max-age=300");
-        res.setHeader("Access-Control-Allow-Origin", "*");
-        res.setHeader("Access-Control-Allow-Methods", "GET");
-      },
+      setHeaders: setSystemsHeaders,
     });
     console.log(`[HTTP] ✅ Registered /dist/ → ${config.systemsPath}`);
   }
-}
-
-/**
- * Set headers for public static files
- *
- * Configures caching and MIME types for scripts, CSS, HTML, and WASM files.
- *
- * @param res - HTTP response object
- * @param filePath - Path to the file being served
- * @private
- */
-function setStaticHeaders(
-  res: { setHeader: (k: string, v: string) => void },
-  filePath: string,
-): void {
-  if (filePath.endsWith(".wasm")) {
-    res.setHeader("Content-Type", "application/wasm");
-    res.setHeader("Cache-Control", "public, max-age=3600");
-  } else if (filePath.endsWith(".js")) {
-    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-    if (filePath.includes("/assets/")) {
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    } else {
-      res.setHeader("Cache-Control", "public, max-age=300");
-    }
-  } else if (filePath.endsWith(".css")) {
-    res.setHeader("Content-Type", "text/css; charset=utf-8");
-    if (filePath.includes("/assets/")) {
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    } else {
-      res.setHeader("Cache-Control", "public, max-age=300");
-    }
-  } else if (filePath.endsWith(".html")) {
-    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    res.setHeader("Pragma", "no-cache");
-    res.setHeader("Expires", "0");
-  } else {
-    res.setHeader("Cache-Control", "public, max-age=300");
-  }
-
-  // Security headers for SharedArrayBuffer support
-  res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-}
-
-/**
- * Set headers for manifest files
- *
- * Manifests use shorter cache times to allow for updates while still
- * providing reasonable caching. ETags are used for cache validation.
- *
- * @param res - HTTP response object
- * @param filePath - Path to the manifest being served
- * @private
- */
-function setManifestHeaders(
-  res: { setHeader: (k: string, v: string) => void },
-  _filePath: string,
-): void {
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  // Short cache with revalidation - manifests can change but shouldn't
-  // cause excessive requests. 5 minutes cache, must revalidate after.
-  res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
-  // CORS headers for client access
-  res.setHeader("Access-Control-Allow-Origin", "*");
-}
-
-/**
- * Set headers for asset files
- *
- * Configures aggressive caching and MIME types for models, audio, etc.
- *
- * @param res - HTTP response object
- * @param filePath - Path to the asset being served
- * @private
- */
-function setAssetHeaders(
-  res: { setHeader: (k: string, v: string) => void },
-  filePath: string,
-): void {
-  // Set MIME types
-  if (filePath.endsWith(".wasm")) {
-    res.setHeader("Content-Type", "application/wasm");
-    res.setHeader("Accept-Ranges", "bytes");
-  } else if (filePath.endsWith(".mp3")) {
-    res.setHeader("Content-Type", "audio/mpeg");
-    res.setHeader("Accept-Ranges", "bytes");
-  } else if (filePath.endsWith(".ogg")) {
-    res.setHeader("Content-Type", "audio/ogg");
-    res.setHeader("Accept-Ranges", "bytes");
-  } else if (filePath.endsWith(".wav")) {
-    res.setHeader("Content-Type", "audio/wav");
-    res.setHeader("Accept-Ranges", "bytes");
-  } else if (filePath.endsWith(".glb")) {
-    res.setHeader("Content-Type", "model/gltf-binary");
-  }
-
-  // Aggressive caching for assets (immutable, 1 year)
-  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-  res.setHeader("Expires", new Date(Date.now() + 31536000000).toUTCString());
 }
 
 /**
